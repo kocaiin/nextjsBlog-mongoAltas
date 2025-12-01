@@ -1,8 +1,7 @@
 import { ConnectDB } from "@/lib/config/db";
 import BlogModel from "@/lib/models/BlogModel";
-import { writeFile } from "fs/promises";
 import { NextResponse } from "next/server";
-import fs from "fs";
+import cloudinary from "@/lib/cloudinary";
 
 // const LoadDB = async () => {
 //   await ConnectDB();
@@ -31,50 +30,54 @@ export async function GET(request) {
   }
 }
 
-// POST 添加博客
+/* ------------------ POST (Upload to Cloudinary) ------------------ */
 export async function POST(request) {
   try {
     await ConnectDB();
-    const formData = await request.formData();
-    const timestamp = Date.now();
 
+    const formData = await request.formData();
     const image = formData.get("image");
 
     if (!image) {
-      return NextResponse.json(
-        { error: "No image uploaded" },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "No image provided" }, { status: 400 });
     }
 
-    // 保存图片
     const bytes = await image.arrayBuffer();
     const buffer = Buffer.from(bytes);
-    const filePath = `./public/${timestamp}_${image.name}`;
 
-    await writeFile(filePath, buffer);
-    const imageUrl = `/${timestamp}_${image.name}`;
+    // Cloudinary upload wrapped in Promise
+    const uploadImage = () =>
+      new Promise((resolve, reject) => {
+        cloudinary.uploader.upload_stream(
+          { folder: "blog_uploads" },
+          (err, result) => {
+            if (err) reject(err);
+            else resolve(result);
+          }
+        ).end(buffer);
+      });
 
-    // 创建 MongoDB 文档
+    const uploaded = await uploadImage();
+
+    // Save blog to DB
     await BlogModel.create({
-      image: imageUrl,
       title: formData.get("title"),
       intro: formData.get("intro"),
       description: formData.get("description"),
       category: formData.get("category"),
       author: formData.get("author"),
       authorImg: formData.get("authorImg"),
+      image: uploaded.secure_url,
     });
 
-    return NextResponse.json(
-      { success: true, msg: "Blog Added" },
-      { status: 201 }
-    );
+    return NextResponse.json({ success: true, msg: "Blog Added" });
+
   } catch (error) {
-    console.error("POST Error:", error);
-    return NextResponse.json({ error: "Server Error" }, { status: 500 });
+    console.log("POST Error:", error);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }
+
 
 // DELETE 删除博客
 export async function DELETE(request) {
@@ -82,27 +85,25 @@ export async function DELETE(request) {
     await ConnectDB();
     const id = request.nextUrl.searchParams.get("id");
 
-    if (!id) {
+    if (!id)
       return NextResponse.json({ error: "Missing ID" }, { status: 400 });
-    }
 
     const blog = await BlogModel.findById(id);
-    if (!blog) {
-      return NextResponse.json({ error: "Blog Not Found" }, { status: 404 });
+    if (!blog)
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    // Extract Cloudinary public ID
+    if (blog.image?.includes("cloudinary")) {
+      const publicId = blog.image.split("/").pop().split(".")[0];
+      await cloudinary.uploader.destroy(`blog_uploads/${publicId}`);
     }
 
-    // 删除图片文件
-    const imagePath = `./public${blog.image}`;
-    if (fs.existsSync(imagePath)) {
-      fs.unlinkSync(imagePath);
-    }
-
-    // 删除数据库记录
     await BlogModel.findByIdAndDelete(id);
 
-    return NextResponse.json({ msg: "Blog Deleted" });
+    return NextResponse.json({ msg: "Blog deleted" });
+
   } catch (error) {
-    console.error("DELETE Error:", error);
-    return NextResponse.json({ error: "Server Error" }, { status: 500 });
+    console.log("DELETE Error:", error);
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
   }
 }
