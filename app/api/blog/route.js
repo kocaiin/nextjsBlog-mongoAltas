@@ -4,10 +4,10 @@ import { writeFile } from "fs/promises";
 import { NextResponse } from "next/server";
 import fs from "fs";
 
-const LoadDB = async () => {
-  await ConnectDB();
-};
-LoadDB();
+// const LoadDB = async () => {
+//   await ConnectDB();
+// };
+// LoadDB();
 
 // GET blogs 或 GET 单个 blog
 export async function GET(request) {
